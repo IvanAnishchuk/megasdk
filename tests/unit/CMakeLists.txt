@@ -124,6 +124,50 @@ target_link_libraries(test_unit PRIVATE
                                 MEGA::SDKlib
 )
 
+# Crypto_test.cpp pulls a libsodium inline (crypto_scalarmult_base) in via the
+# SDK headers. sodium is linked PRIVATE to SDKlib, so with a shared SDKlib it is
+# not propagated transitively — declare the direct dependency explicitly.
+# (System-deps build; the vcpkg path would use unofficial-sodium::sodium.)
+if(NOT VCPKG_ROOT)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(unit_sodium REQUIRED IMPORTED_TARGET libsodium)
+    target_link_libraries(test_unit PRIVATE PkgConfig::unit_sodium)
+else()
+    target_link_libraries(test_unit PRIVATE unofficial-sodium::sodium)
+endif()
+
+# Sqlite_test.cpp drives the sqlite3 C API directly (sqlite3_exec et al.).
+# sqlite3 is linked PRIVATE to SDKlib, so with a shared SDKlib it is not
+# propagated transitively — declare the direct dependency explicitly. Mirror
+# the two-branch sqlite3 pattern used in tests/integration/CMakeLists.txt.
+if(VCPKG_ROOT)
+    if(IOS)
+        find_package(SQLite3 REQUIRED)
+        target_link_libraries(test_unit PRIVATE SQLite::SQLite3)
+    else()
+        find_package(unofficial-sqlite3 REQUIRED)
+        target_link_libraries(test_unit PRIVATE unofficial::sqlite3::sqlite3)
+    endif()
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(sqlite3_ut REQUIRED IMPORTED_TARGET sqlite3)
+    target_link_libraries(test_unit PRIVATE PkgConfig::sqlite3_ut)
+endif()
+
+# utils_test.cpp derives from CurlHttpIO, whose in-class member initializer
+# takes the address of curl_slist_free_all (mega/posix/meganet.h). curl is
+# linked PRIVATE to SDKlib, so with a shared SDKlib it is not propagated
+# transitively — declare the direct dependency explicitly, as
+# tests/integration/CMakeLists.txt already does for easy_curl.cpp.
+find_package(CURL REQUIRED)
+target_link_libraries(test_unit PRIVATE CURL::libcurl)
+
+# WsUpload_test.cpp computes reference checksums with zlib's crc32() directly.
+# libSDKlib needs zlib for WebSocket uploads but does not export it, so with a
+# shared SDKlib test_unit does not get it — declare the direct dependency.
+find_package(ZLIB REQUIRED)
+target_link_libraries(test_unit PRIVATE ZLIB::ZLIB)
+
 # Link with the common interface library for the tests.
 target_link_libraries(test_unit PRIVATE MEGA::test_tools MEGA::test_common)
 
