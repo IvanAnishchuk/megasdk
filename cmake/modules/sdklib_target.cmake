@@ -499,6 +499,10 @@ target_platform_compile_options(
     TARGET SDKlib
     WINDOWS /W4
     UNIX $<$<CONFIG:Debug>:-ggdb3> -Wall -Wextra -Wconversion
+         # Extra warnings, measured at zero on the SDK core with both GCC and
+         # Clang. Clang's -Wimplicit-fallthrough accepts only [[fallthrough]],
+         # not a `// fall through` comment, so annotate new sites with it.
+         -Wdouble-promotion -Wformat=2 -Wimplicit-fallthrough
 )
 
 if(ENABLE_SDKLIB_WERROR)
