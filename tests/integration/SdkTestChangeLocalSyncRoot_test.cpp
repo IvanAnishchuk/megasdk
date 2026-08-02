@@ -905,6 +905,8 @@ public:
                 expectedRunState = MegaSync::RUNSTATE_DISABLED;
                 break;
             }
+            default:
+                FAIL() << "Unhandled StopAction";
         }
         ASSERT_TRUE(expectedRunState.has_value());
         ASSERT_EQ(getSyncRunState(), expectedRunState);
