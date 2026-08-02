@@ -1822,7 +1822,8 @@ protected:
     {
         std::promise<void> actionPacketStart;
         std::future<void> actionPacketStartFuture = actionPacketStart.get_future();
-        std::atomic<bool> actionPacketStartSignaled{false};
+        // Only touched by the test hook below, which needs MEGASDK_DEBUG_TEST_HOOKS_ENABLED.
+        [[maybe_unused]] std::atomic<bool> actionPacketStartSignaled{false};
 
 #ifdef MEGASDK_DEBUG_TEST_HOOKS_ENABLED
         auto origInterceptSCRequest = globalMegaTestHooks.interceptSCRequest;
@@ -1912,7 +1913,8 @@ protected:
     {
         std::promise<void> actionPacketStart;
         std::future<void> actionPacketStartFuture = actionPacketStart.get_future();
-        std::atomic<bool> actionPacketStartSignaled{false};
+        // Only touched by the test hook below, which needs MEGASDK_DEBUG_TEST_HOOKS_ENABLED.
+        [[maybe_unused]] std::atomic<bool> actionPacketStartSignaled{false};
 
 #ifdef MEGASDK_DEBUG_TEST_HOOKS_ENABLED
         auto origInterceptSCRequest = globalMegaTestHooks.interceptSCRequest;
