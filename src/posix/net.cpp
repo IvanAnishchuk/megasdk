@@ -34,15 +34,25 @@
 #include <ws2tcpip.h>
 #else // _WIN32
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #endif // ! _WIN32
 
 #if defined(USE_OPENSSL)
 #include <openssl/err.h>
 #endif
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <limits>
+#include <mutex>
+#include <optional>
 #include <string_view>
+#include <thread>
+#include <vector>
 
 #define MAX_SPEED_CONTROL_TIMEOUT_MS 500
 
@@ -2585,15 +2595,124 @@ namespace
 {
 // libcurl progress callback armed on a WS handshake handle (SDK-6476): aborts the blocking
 // curl_easy_perform with CURLE_ABORTED_BY_CALLBACK once the engine's stop flag is set. libcurl
-// calls it on every pass of its internal state machine, on the thread running the handshake
-// (about once per second while a connect/TLS/upgrade is stalled), so it must stay a single
-// atomic load. Return 0 to continue; never CURL_PROGRESSFUNC_CONTINUE (that enables curl's
+// calls it on passes of its internal state machine, on the thread running the handshake, so it
+// must stay a single atomic load. It is not called while a TLS handshake is stalled on libcurl
+// 8.23 with OpenSSL; WsHandshakeStopWatch below covers that case on POSIX. Return 0 to continue; never CURL_PROGRESSFUNC_CONTINUE (that enables curl's
 // text progress meter).
 int wsHandshakeStopCallback(void* clientp, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
 {
     const auto* stopFlag = static_cast<const std::atomic<bool>*>(clientp);
     return (stopFlag && stopFlag->load(std::memory_order_acquire)) ? 1 : 0;
 }
+
+#ifndef _WIN32
+// The progress callback alone cannot cancel a handshake stalled in TLS: libcurl
+// 8.23 with OpenSSL does not invoke it while waiting on the TLS handshake, so the
+// stop flag is never read and the handshake runs to its timeout. This watcher
+// does not depend on libcurl calling back. It creates the handshake sockets
+// itself (CURLOPT_OPENSOCKETFUNCTION), keeps its own duplicate of each, and when
+// the stop flag flips it shuts the sockets down; the blocked TLS or upgrade read
+// then fails at once and curl_easy_perform returns.
+//
+// shutdown() acts on the socket, not the descriptor, so shutting down the
+// duplicate kills curl's connection too. Holding our own duplicate means the
+// number can never be reused by an unrelated socket while we might act on it,
+// and no close callback is needed: libcurl copies that one into the connection,
+// which outlives this handshake.
+class WsHandshakeStopWatch
+{
+public:
+    explicit WsHandshakeStopWatch(const std::atomic<bool>& stop):
+        mStop(stop)
+    {}
+
+    WsHandshakeStopWatch(const WsHandshakeStopWatch&) = delete;
+    WsHandshakeStopWatch& operator=(const WsHandshakeStopWatch&) = delete;
+
+    ~WsHandshakeStopWatch()
+    {
+        finish();
+        for (int fd: mWatched)
+        {
+            ::close(fd);
+        }
+    }
+
+    static curl_socket_t openSocket(void* clientp, curlsocktype, curl_sockaddr* addr)
+    {
+        auto& self = *static_cast<WsHandshakeStopWatch*>(clientp);
+        std::lock_guard<std::mutex> lock(self.mMutex);
+        if (self.mStop.load(std::memory_order_acquire))
+        {
+            return CURL_SOCKET_BAD;
+        }
+
+        int socktype = addr->socktype;
+#ifdef SOCK_CLOEXEC
+        socktype |= SOCK_CLOEXEC;
+#endif
+        const curl_socket_t fd = ::socket(addr->family, socktype, addr->protocol);
+        if (fd == CURL_SOCKET_BAD)
+        {
+            return fd;
+        }
+
+        const int watched = ::fcntl(fd, F_DUPFD_CLOEXEC, 0);
+        if (watched >= 0)
+        {
+            self.mWatched.push_back(watched);
+        }
+        return fd;
+    }
+
+    void start()
+    {
+        mThread = std::thread(
+            [this]
+            {
+                std::unique_lock<std::mutex> lock(mMutex);
+                while (!mDone)
+                {
+                    if (mStop.load(std::memory_order_acquire))
+                    {
+                        for (int fd: mWatched)
+                        {
+                            ::shutdown(fd, SHUT_RDWR);
+                        }
+                        mFired = true;
+                        return;
+                    }
+                    // Nothing signals the flag; check it a few dozen times a second.
+                    mWake.wait_for(lock, std::chrono::milliseconds(20));
+                }
+            });
+    }
+
+    // Stops the watcher. Returns true if it shut the sockets down.
+    bool finish()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            mDone = true;
+        }
+        mWake.notify_all();
+        if (mThread.joinable())
+        {
+            mThread.join();
+        }
+        return mFired;
+    }
+
+private:
+    const std::atomic<bool>& mStop;
+    std::mutex mMutex;
+    std::condition_variable mWake;
+    std::vector<int> mWatched;
+    bool mDone{false};
+    bool mFired{false};
+    std::thread mThread;
+}; // WsHandshakeStopWatch
+#endif // ! _WIN32
 } // namespace
 
 CURL* CurlHttpIO::wsHandshake(const std::string& url,
@@ -2616,6 +2735,15 @@ CURL* CurlHttpIO::wsHandshake(const std::string& url,
     }
 #endif
 
+    // Already stopping: nothing to cancel, and no reason to touch the network.
+    if (stopFlag && stopFlag->load(std::memory_order_acquire))
+    {
+        if (err)
+            *err = kWsHandshakeCancelledErr;
+        LOG_debug << "[wsHandshake] cancelled before start (engine stopping) url=" << url;
+        return nullptr;
+    }
+
     CURL* easy = curl_easy_init();
     if (!easy)
     {
@@ -2628,8 +2756,17 @@ CURL* CurlHttpIO::wsHandshake(const std::string& url,
     curl_easy_setopt(easy, CURLOPT_ERRORBUFFER, ebuf);
     configureWsEasy(easy, /*isPostJson*/ false);
     curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
+#ifndef _WIN32
+    std::optional<WsHandshakeStopWatch> stopWatch;
+#endif
     if (stopFlag)
     {
+#ifndef _WIN32
+        stopWatch.emplace(*stopFlag);
+        curl_easy_setopt(easy, CURLOPT_OPENSOCKETFUNCTION, &WsHandshakeStopWatch::openSocket);
+        curl_easy_setopt(easy, CURLOPT_OPENSOCKETDATA, &*stopWatch);
+        stopWatch->start();
+#endif
         // Stop-aware handshake (SDK-6476). The progress callback is the only libcurl-sanctioned
         // way to interrupt a blocking curl_easy_perform: the handle must never be touched from
         // another thread. NOPROGRESS=0 is mandatory (libcurl hides progress by default and then
@@ -2653,9 +2790,31 @@ CURL* CurlHttpIO::wsHandshake(const std::string& url,
     }
 
     CURLcode rc = curl_easy_perform(easy);
+
+    bool shutDownByStop = false;
+#ifndef _WIN32
+    if (stopWatch)
+    {
+        shutDownByStop = stopWatch->finish();
+        // Sockets are only opened during the handshake, but the option points at this
+        // frame; clear it before the handle outlives it.
+        curl_easy_setopt(easy,
+                         CURLOPT_OPENSOCKETFUNCTION,
+                         static_cast<curl_opensocket_callback>(nullptr));
+        curl_easy_setopt(easy, CURLOPT_OPENSOCKETDATA, nullptr);
+    }
+#endif
+
+    // The stop can land just as the handshake completes: the sockets are shut down
+    // but curl_easy_perform already succeeded. The connection is dead either way.
+    if (rc == CURLE_OK && shutDownByStop)
+    {
+        rc = CURLE_ABORTED_BY_CALLBACK;
+    }
+
     if (rc != CURLE_OK)
     {
-        if (rc == CURLE_ABORTED_BY_CALLBACK && stopFlag)
+        if (stopFlag && (rc == CURLE_ABORTED_BY_CALLBACK || shutDownByStop))
         {
             // Expected cancellation (engine stopping), not a network failure: stay quiet and
             // hand callers a stable, SDK-owned reason.
