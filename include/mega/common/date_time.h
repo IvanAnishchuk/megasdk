@@ -57,7 +57,23 @@ public:
 
     bool operator<(const DateTime& rhs) const;
 
+    template<typename T,
+             typename U = IsTimeValue<T>,
+             typename V = typename std::enable_if<U::value>::type>
+    bool operator<(const T& rhs) const
+    {
+        return operator<(DateTime(rhs));
+    }
+
     bool operator>(const DateTime& rhs) const;
+
+    template<typename T,
+             typename U = IsTimeValue<T>,
+             typename V = typename std::enable_if<U::value>::type>
+    bool operator>(const T& rhs) const
+    {
+        return operator>(DateTime(rhs));
+    }
 
     bool operator!=(const DateTime& rhs) const;
 
