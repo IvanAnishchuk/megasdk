@@ -7,7 +7,7 @@ namespace fuse
 namespace platform
 {
 
-class ReadDirectoryFunctions;
+struct ReadDirectoryFunctions;
 
 } // platform
 } // fuse

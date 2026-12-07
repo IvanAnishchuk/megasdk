@@ -15,6 +15,7 @@
 #include <mega/fuse/common/testing/utility.h>
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 
 namespace mega
@@ -174,7 +175,7 @@ TEST_F(FUSEFileServiceTests, perceives_file_service_truncates_succeeds)
     ASSERT_EQ(file.errorOr(FILE_SERVICE_SUCCESS), FILE_SERVICE_SUCCESS);
 
     // Changes the file's size.
-    auto truncate = [&file](auto newSize)
+    auto truncate = [&file](std::uint64_t newSize)
     {
         auto notifier = makeSharedPromise<FileResult>();
 
@@ -279,7 +280,7 @@ TEST_F(FUSEFileServiceTests, perceives_file_service_writes_succeeds)
     ASSERT_EQ(file.errorOr(FILE_SERVICE_SUCCESS), FILE_SERVICE_SUCCESS);
 
     // Writes some data to our test file.
-    auto write = [&file](const auto* data, auto offset, auto length)
+    auto write = [&file](const auto* data, std::uint64_t offset, std::uint64_t length)
     {
         auto notifier = makeSharedPromise<FileResultOr<FileWriteResult>>();
 

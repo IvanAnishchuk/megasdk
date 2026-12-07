@@ -711,7 +711,12 @@ void Mount::readdir(ReadDirectoryFunctions& functions,
         buffer.resize(current + required);
 
         // Add the entry to our buffer.
-        functions.addEntry(attributes, &buffer[current], info.mName, m + 1, request, required);
+        functions.addEntry(attributes,
+                           &buffer[current],
+                           info.mName,
+                           static_cast<off_t>(m + 1),
+                           request,
+                           required);
 
         // We never pin links to ourselves or our parent.
         if (isLink(m))
