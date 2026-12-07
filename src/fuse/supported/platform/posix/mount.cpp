@@ -128,7 +128,10 @@ class RespondOnException<int>: RespondOnExceptionBase<RespondOnException<int>>
     const int mErrorCode;
 
     // Called to send our error code to the kernel.
-    void reply(Request&) {}
+    void reply(Request& request)
+    {
+        request.replyError(mErrorCode);
+    }
 
 public:
     RespondOnException(int errorCode, Request request, const char* requestType):
