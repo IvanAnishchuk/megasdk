@@ -2785,7 +2785,7 @@ TEST_P(FileServiceGapReadTests, read_large_gap_before_adjacent_cache_succeeds)
             options.mJumpBackwardAlignment = 0;
 
             // Don't begin a large read's range earlier than specified.
-            options.mJumpBackwardDistance = chrono::milliseconds{0};
+            options.mJumpBackwardDistance = std::chrono::milliseconds{0};
 
             // Consider reads larger than 64KiB "large."
             options.mImmediateDownloadThreshold = 1ul << 16;
@@ -2898,7 +2898,7 @@ TEST_F(FileServiceTests, read_large_follow_ups_from_two_streams_succeeds)
             options.mJumpBackwardAlignment = 0;
 
             // Don't begin a large read's range earlier than specified.
-            options.mJumpBackwardDistance = chrono::milliseconds{0};
+            options.mJumpBackwardDistance = std::chrono::milliseconds{0};
 
             // Consider reads larger than 64KiB "large."
             options.mImmediateDownloadThreshold = 1ul << 16;
@@ -2940,7 +2940,7 @@ TEST_F(FileServiceTests, read_large_follow_ups_from_two_streams_succeeds)
     auto waiter2 = read(*file, 512_KiB + 64_KiB + 1, 64_KiB + 1, StreamReadTag{false});
 
     // The download is held so B's read can't have completed.
-    EXPECT_EQ(waiter2.wait_for(chrono::seconds(1)), timeout);
+    EXPECT_EQ(waiter2.wait_for(std::chrono::seconds(1)), timeout);
 
     // And B's read must not have replaced the download in progress.
     ASSERT_TRUE(contains({FileRange(0, mFileContent.size())}, toSet(file->downloading())));
