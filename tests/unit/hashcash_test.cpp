@@ -201,9 +201,24 @@ TEST(Hashcash, BudgetEarlyExitWithoutCancelWRetries)
                                      MAX_WORKERS_FOR_GENCASH);
         expect_completed(res, reqEpochSnapshot);
 
+        // This attempt is not forced to time out any more, so whether it overruns its budget
+        // depends on how quickly this machine finds an easy hash. Per retryGencashData()'s
+        // contract, data with no forced retry is kept only if it did overrun.
         const auto retryData = retryGencashData();
-        ASSERT_NE(retryData, std::nullopt);
-        EXPECT_EQ(retryData->mForceRetryCount, 0u);
+        if (retryData)
+        {
+            EXPECT_EQ(retryData->mForceRetryCount, 0u);
+            EXPECT_GE(retryData->mGencashTime, retryData->mBudget);
+        }
+
+        // gencash measures its own time, slightly inside ours; allow for call overhead.
+        constexpr auto kOverhead{10ms};
+        if (res.elapsed >= kLowTtl + kOverhead)
+        {
+            EXPECT_NE(retryData, std::nullopt)
+                << "overran the " << kLowTtl.count() << " ms budget (" << res.elapsed.count()
+                << " ms) but no retry data was kept";
+        }
     }
 
     // Attempt n RetryGencash::kMaxRetries+1 should reset any previous retryGencashData
