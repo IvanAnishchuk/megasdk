@@ -1668,6 +1668,9 @@ TEST_F(SdkWsUploadTest, InvalidPinnedSessionFallsBackToFreshSession)
     LOG_info << "___TEST SdkWsUploadInvalidPinnedSessionFallsBackToFreshSession___";
     ASSERT_NO_FATAL_FAILURE(getAccountsForTest(1));
 
+    // Step 3 waits on the WS session-URL transition hook.
+    WSUPLOAD_REQUIRE_TEST_HOOKS();
+
     // Step 1: start upload and capture session metadata for URL override.
     ASSERT_TRUE(createFileWithSize(UPFILE, kWsUploadDefaultFileSize, "U"))
         << "Couldn't create " << UPFILE;
@@ -1790,6 +1793,9 @@ TEST_F(SdkWsUploadTest, InvalidPinnedSessionDetachedTransferCompletesOnFreshPool
 {
     LOG_info << "___TEST SdkWsUploadInvalidPinnedSessionDetachedTransferCompletesOnFreshPool___";
     ASSERT_NO_FATAL_FAILURE(getAccountsForTest(1));
+
+    // Step 3 waits on the WS session-URL transition hook.
+    WSUPLOAD_REQUIRE_TEST_HOOKS();
 
     // Step 1: start upload and capture session metadata for URL override.
     const std::string fileName =
