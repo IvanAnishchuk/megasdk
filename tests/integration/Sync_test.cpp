@@ -2495,19 +2495,19 @@ bool StandardClient::uploadFile(const fs::path& path, const CloudItem& parent, i
     return uploadFile(path, path_u8string(path.filename()), parent, timeoutSeconds, vo);
 }
 
-void StandardClient::uploadFilesInTree_recurse(const Node* target, const fs::path& p, std::atomic<int>& inprogress, TransferDbCommitter& committer, VersioningOption vo)
+void StandardClient::uploadFilesInTree_recurse(const Node* target, const fs::path& p, const std::shared_ptr<std::atomic<int>>& inprogress, TransferDbCommitter& committer, VersioningOption vo)
 {
     if (fs::is_regular_file(p))
     {
-        ++inprogress;
+        ++*inprogress;
         uploadFile(
             p,
             path_u8string(p.filename()),
             target,
             committer,
-            [&inprogress](bool)
+            [inprogress](bool)
             {
-                --inprogress;
+                --*inprogress;
             },
             vo);
     }
@@ -2525,7 +2525,10 @@ void StandardClient::uploadFilesInTree_recurse(const Node* target, const fs::pat
 
 bool StandardClient::uploadFilesInTree(fs::path p, const CloudItem& n2, VersioningOption vo)
 {
-    std::atomic_int inprogress(0);
+    // Shared with the upload completions, which can run after this function has
+    // given up waiting: on timeout the transfers are still queued, and they
+    // complete (or are cancelled) later, possibly while the client is torn down.
+    auto inprogress = std::make_shared<std::atomic<int>>(0);
 
     std::shared_ptr<Node> targetNode = nullptr;
     {
@@ -2536,11 +2539,11 @@ bool StandardClient::uploadFilesInTree(fs::path p, const CloudItem& n2, Versioni
     // The target node should always exist.
     EXPECT_TRUE(targetNode);
 
-    if (!targetNode && !inprogress)
+    if (!targetNode)
         return false;
 
     auto startedFlag =
-        thread_do<bool>([&inprogress, this, targetNode, p, vo](StandardClient& client, PromiseBoolSP result)
+        thread_do<bool>([inprogress, this, targetNode, p, vo](StandardClient& client, PromiseBoolSP result)
                         {
                             TransferDbCommitter committer(client.client.tctable);
                             uploadFilesInTree_recurse(targetNode.get(), p, inprogress, committer, vo);
@@ -2550,13 +2553,13 @@ bool StandardClient::uploadFilesInTree(fs::path p, const CloudItem& n2, Versioni
     startedFlag.get();
 
     // 30 seconds, that doesn't immediately time out if you stop in the debugger for a while
-    for (int i = 0; i < 300 && inprogress.load(); ++i)
+    for (int i = 0; i < 300 && inprogress->load(); ++i)
     {
         WaitMillisec(100);
     }
 
-    EXPECT_EQ(inprogress.load(), 0) << "Failed to uploadFilesInTree within 30 seconds";
-    return inprogress.load() == 0;
+    EXPECT_EQ(inprogress->load(), 0) << "Failed to uploadFilesInTree within 30 seconds";
+    return inprogress->load() == 0;
 }
 
 void StandardClient::uploadFile(const fs::path& sourcePath,

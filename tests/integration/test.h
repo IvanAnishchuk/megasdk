@@ -955,7 +955,7 @@ public:
 
     bool uploadFile(const fs::path& path, const CloudItem& parent, int timeoutSeconds = 30, VersioningOption vo = NoVersioning);
 
-    void uploadFilesInTree_recurse(const Node* target, const fs::path& p, std::atomic<int>& inprogress, TransferDbCommitter& committer, VersioningOption vo);
+    void uploadFilesInTree_recurse(const Node* target, const fs::path& p, const std::shared_ptr<std::atomic<int>>& inprogress, TransferDbCommitter& committer, VersioningOption vo);
     bool uploadFilesInTree(fs::path p, const CloudItem& n2, VersioningOption vo = NoVersioning);
 
     void uploadFile(const fs::path& sourcePath,
