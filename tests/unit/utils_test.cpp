@@ -1445,7 +1445,10 @@ TEST_F(SprintfTest, nulTerminateWhenBufferFull)
     std::string buf(countToSix.size(), 'x');
 
     // with macro commented out
-    snprintf(buf.data(), 3, "%s", countToSix.data());
+    // snprintf returns the length it would have written; checking it also
+    // tells GCC the truncation is intended (-Wformat-truncation=1).
+    ASSERT_EQ(snprintf(buf.data(), 3, "%s", countToSix.data()),
+              static_cast<int>(countToSix.size()));
     ASSERT_EQ(buf[0], '1');
     ASSERT_EQ(buf[1], '2');
     ASSERT_EQ(buf[2], '\0');
