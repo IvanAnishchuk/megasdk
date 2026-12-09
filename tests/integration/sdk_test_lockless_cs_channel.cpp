@@ -55,6 +55,22 @@ auto commandChecker(const std::string& command, bool& flag)
 }
 
 #ifdef MEGASDK_DEBUG_TEST_HOOKS_ENABLED
+// Installs commandChecker as the lockless CS hook and uninstalls it when the returned
+// guard goes out of scope. The hook refers to flag, so it must not outlive the test,
+// including when an ASSERT returns early.
+ScopedDestructor scopedCommandChecker(const std::string& command, bool& flag)
+{
+    globalMegaTestHooks.interceptLocklessCSRequest = commandChecker(command, flag);
+
+    return makeScopedDestructor(
+        []()
+        {
+            globalMegaTestHooks.interceptLocklessCSRequest = nullptr;
+        });
+}
+#endif
+
+#ifdef MEGASDK_DEBUG_TEST_HOOKS_ENABLED
 /**
  * @brief Ensures that the lockless channel is correctly used when retrieving the download URL ("g")
  * from the intermediate layer or internally when downloading a node.
@@ -68,7 +84,7 @@ TEST_F(SdkTestLocklessCSChannel, DownloadFile)
 
     bool usedLocklessChannel{false};
 
-    globalMegaTestHooks.interceptLocklessCSRequest = commandChecker("g", usedLocklessChannel);
+    const auto checker = scopedCommandChecker("g", usedLocklessChannel);
 
     LOG_info << logPre
              << "Get the download URL. The \"g\" command should use the lockless channel.";
@@ -138,7 +154,7 @@ TEST_F(SdkTestLocklessCSChannel, ImportFileLink)
     // So we know whether the import below used the lockless CS channel.
     auto usedLocklessChannel = false;
 
-    globalMegaTestHooks.interceptLocklessCSRequest = commandChecker("g", usedLocklessChannel);
+    const auto checker = scopedCommandChecker("g", usedLocklessChannel);
 
     // Try and import the node into our second client.
     NiceMock<MockRequestListener> importTracker(&client);
@@ -164,10 +180,11 @@ TEST_F(SdkTestLocklessCSChannel, StreamFile)
     // So we know whether streaming below used the lockless CS channel.
     auto usedLocklessChannel = false;
 
-    globalMegaTestHooks.interceptLocklessCSRequest = commandChecker("g", usedLocklessChannel);
+    const auto checker = scopedCommandChecker("g", usedLocklessChannel);
 
-    // Try and stream some data from the node.
-    NiceMock<MockMegaTransferListener> listener;
+    // Try and stream some data from the node. Given the client, the listener detaches itself
+    // from the stream when destroyed, so a timed-out stream can't call back into it.
+    NiceMock<MockMegaTransferListener> listener{&client};
 
     client.startStreaming(node.get(), 0, 100, &listener);
 
