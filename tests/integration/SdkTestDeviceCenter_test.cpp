@@ -178,9 +178,12 @@ TEST_F(SdkTestDeviceCenterFullSync, FullSyncOperations)
     // Delete the sync from the second session
     LOG_debug << logPre << "Remove full-sync from the Device Center";
 
-    NiceMock<MockSyncListener> listener;
-    const auto hasExpectedId = Pointee(Property(&MegaSync::getBackupId, mBackupID));
+    // Declared before the listener so it outlives it. The listener is given megaApi[0] so its
+    // destructor unregisters it on every exit, including an early return from a failed ASSERT;
+    // otherwise TearDown's removeSync calls back into the destroyed listener.
     std::promise<void> removed;
+    NiceMock<MockSyncListener> listener{megaApi[0].get()};
+    const auto hasExpectedId = Pointee(Property(&MegaSync::getBackupId, mBackupID));
     EXPECT_CALL(listener, onSyncDeleted(_, hasExpectedId))
         .WillOnce(
             [&removed]
@@ -192,8 +195,6 @@ TEST_F(SdkTestDeviceCenterFullSync, FullSyncOperations)
     ASSERT_TRUE(deleteFromDeviceCenter()) << "Failed to delete full-sync from the second session";
     ASSERT_EQ(removed.get_future().wait_for(MAX_TIMEOUT), std::future_status::ready)
         << "Full-sync still exists after 3 minutes";
-
-    megaApi[0]->removeListener(&listener);
 }
 
 /**
